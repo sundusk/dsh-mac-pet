@@ -209,6 +209,12 @@ test('plugin adapter calls official-style workspace and session services', async
     const fields = { workspaceId: workspace.id, sessionId: 'dsh-pet-session-test' }
     const files = await command(socket, nextLine, 'files', 'fileCandidates', { ...fields, query: 'test' })
     assert.deepEqual(files.candidates, [{ path: 'test file', kind: 'file' }, { path: 'folder', kind: 'directory' }])
+    services.fileReferences = services.sessionFileReferences
+    delete services.sessionFileReferences
+    const current = await command(socket, nextLine, 'cap-current', 'capabilities')
+    assert.ok(current.supports.includes('fileCandidates'))
+    const currentFiles = await command(socket, nextLine, 'files-current', 'fileCandidates', { ...fields, query: 'test' })
+    assert.deepEqual(currentFiles.candidates, files.candidates)
     const skills = await command(socket, nextLine, 'skills', 'skillCandidates', fields)
     assert.deepEqual(skills.skills.map(skill => [skill.name, skill.conflict]), [['review', false], ['help', true]])
     const preview = await command(socket, nextLine, 'preview', 'taskPreview', fields)

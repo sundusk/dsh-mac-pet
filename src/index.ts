@@ -483,9 +483,13 @@ export function apply(ctx: Context): void {
     return result.agent
   }
 
+  const fileReferences = () => (optionalService('fileReferences') ?? optionalService('sessionFileReferences')) as {
+    list: (agent: unknown, query: string, signal: AbortSignal) => Promise<readonly { path: string; kind: 'file' | 'directory' }[]>
+  } | undefined
+
   const optionalCapabilities = (): string[] => {
     const resolveAvailable = typeof (ctx.sessionController as unknown as { resolveAgent?: unknown }).resolveAgent === 'function'
-    const files = optionalService('sessionFileReferences') as { list?: unknown } | undefined
+    const files = fileReferences()
     const skills = optionalService('sessionSkillCatalog') as { list?: unknown } | undefined
     const commands = optionalService('commands') as { list?: unknown } | undefined
     return [
@@ -556,9 +560,7 @@ export function apply(ctx: Context): void {
     capabilities: optionalCapabilities,
     fileCandidates: async ({ workspaceId, sessionId, query }) => {
       requireWorkspaceSession(workspaceId, sessionId)
-      const files = optionalService('sessionFileReferences') as {
-        list: (agent: unknown, query: string, signal: AbortSignal) => Promise<readonly { path: string; kind: 'file' | 'directory' }[]>
-      } | undefined
+      const files = fileReferences()
       if (files === undefined) throw new Error('Harness file reference service is unavailable')
       return { candidates: await files.list(await resolveAgent(sessionId), query, AbortSignal.timeout(15_000)) }
     },
@@ -653,17 +655,24 @@ export function apply(ctx: Context): void {
     }
   }, 'dsh-pet: local bridges')
 
-  /**
-   * Named webServer routes bypass Harness's global authentication. Mirror the
-   * install-status boundary on every route that exposes or mutates local state:
-   * fail closed when the connection service is unavailable, and let its
-   * requestRejection return 401/403 before the handler runs.
-   */
+  // Harness 0.3 authenticates named routes before dispatch and passes a live
+  // PeerScope. Older hosts call handlers with two arguments and require the
+  // connection service check below.
+  type WebPeer = { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }
+
   const rejectUnauthorizedRequest = (
     req: IncomingMessage,
     res: ServerResponse,
+    peer: WebPeer | undefined,
     unavailableBody: unknown,
   ): boolean => {
+    if (peer !== undefined) {
+      if (peer.signal?.aborted === false && peer.principal?.kind === 'owner') return false
+      res.writeHead(peer.signal?.aborted === false ? 403 : 401)
+      res.end()
+      return true
+    }
+
     let connection: { requestRejection?: (request: IncomingMessage) => number | undefined } | undefined
     try {
       connection = ctx.get('connection') as typeof connection
@@ -693,8 +702,8 @@ export function apply(ctx: Context): void {
   const sessionOpenPendingRoute: WebRoute = {
     kind: 'exact',
     path: '/api/dsh-pet/session-open/pending',
-    handler: (req: IncomingMessage, res: ServerResponse): void => {
-      if (rejectUnauthorizedRequest(req, res, { ok: false, error: 'authorization-unavailable' })) return
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: WebPeer): void => {
+      if (rejectUnauthorizedRequest(req, res, peer, { ok: false, error: 'authorization-unavailable' })) return
       if (req.method !== 'GET') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return
@@ -720,8 +729,8 @@ export function apply(ctx: Context): void {
   const sessionOpenAckRoute: WebRoute = {
     kind: 'exact',
     path: '/api/dsh-pet/session-open/ack',
-    handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-      if (rejectUnauthorizedRequest(req, res, { ok: false, error: 'authorization-unavailable' })) return
+    handler: async (req: IncomingMessage, res: ServerResponse, peer?: WebPeer): Promise<void> => {
+      if (rejectUnauthorizedRequest(req, res, peer, { ok: false, error: 'authorization-unavailable' })) return
       if (req.method !== 'POST') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return
@@ -802,8 +811,8 @@ export function apply(ctx: Context): void {
   const installationRoute: WebRoute = {
     kind: 'exact',
     path: '/api/dsh-pet/install-status',
-    handler: async (req, res): Promise<void> => {
-      if (rejectUnauthorizedRequest(req, res, { status: 'unknown' })) return
+    handler: async (req, res, peer?: WebPeer): Promise<void> => {
+      if (rejectUnauthorizedRequest(req, res, peer, { status: 'unknown' })) return
       if (req.method !== 'GET') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return

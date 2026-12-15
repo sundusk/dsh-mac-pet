@@ -25,19 +25,24 @@ test('install status requires Harness request authorization and exposes no paths
   }
   apply(ctx)
   assert.ok(route)
-  async function request(method = 'GET', url = '/api/dsh-pet/install-status') {
+  async function request(method = 'GET', url = '/api/dsh-pet/install-status', peer) {
     const result = { headers: {} }
     await route.handler({ method, url, headers: {} }, {
       writeHead: status => { result.status = status },
       setHeader: (name, value) => { result.headers[name] = value },
       end: body => { result.body = body === undefined ? undefined : JSON.parse(body) },
-    })
+    }, peer)
     return result
   }
 
   assert.deepEqual(await request(), { status: 503, headers: {}, body: { status: 'unknown' } })
   failServiceLookup = true
   assert.deepEqual(await request(), { status: 503, headers: {}, body: { status: 'unknown' } })
+  const controller = new AbortController()
+  const peer = { principal: { kind: 'owner' }, signal: controller.signal }
+  assert.equal((await request('GET', undefined, peer)).status, 200)
+  controller.abort()
+  assert.equal((await request('GET', undefined, peer)).status, 401)
   failServiceLookup = false
   connection = { requestRejection: () => { throw new Error('authentication unavailable') } }
   assert.deepEqual(await request(), { status: 503, headers: {}, body: { status: 'unknown' } })

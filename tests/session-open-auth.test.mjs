@@ -40,7 +40,7 @@ test('session-open queue applies the Harness request-authorization fence', async
     }
   }
 
-  async function request(route, method = 'GET') {
+  async function request(route, method = 'GET', peer) {
     const res = response()
     const req = {
       method,
@@ -49,7 +49,7 @@ test('session-open queue applies the Harness request-authorization fence', async
         yield JSON.stringify({ requestId: 'missing-request' })
       },
     }
-    await route.handler(req, res)
+    await route.handler(req, res, peer)
     return res.result
   }
 
@@ -61,6 +61,17 @@ test('session-open queue applies the Harness request-authorization fence', async
 
   failServiceLookup = true
   assert.equal((await request(pending)).status, 503)
+  // Harness 0.3 supplies the authenticated peer directly, without a connection service.
+  const controller = new AbortController()
+  const peer = { principal: { kind: 'owner' }, signal: controller.signal }
+  assert.equal((await request(pending, 'GET', peer)).status, 200)
+  assert.equal((await request(ack, 'POST', peer)).status, 404)
+  const guest = { principal: { kind: 'guest' }, signal: controller.signal }
+  assert.equal((await request(pending, 'GET', guest)).status, 403)
+  assert.equal((await request(ack, 'POST', guest)).status, 403)
+  controller.abort()
+  assert.equal((await request(pending, 'GET', peer)).status, 401)
+  assert.equal((await request(ack, 'POST', peer)).status, 401)
   failServiceLookup = false
 
   connection = { requestRejection: () => { throw new Error('authentication unavailable') } }
