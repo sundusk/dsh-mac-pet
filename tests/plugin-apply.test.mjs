@@ -90,11 +90,11 @@ test('plugin adapter calls official-style workspace and session services', async
   let sessionRunning = false
   let listFails = false
   let listCalls = 0
+  let workspaceMissing = false
   let projection = { kind: 'sequenced', values: { turnOutline: [{ response: 'Earlier' }, { response: 'Latest' }] } }
   let projectionChanged
   const agent = { id: 'dsh-pet-session-test' }
   const services = {
-    connection: { requestRejection: () => undefined },
     sessionFileReferences: { list: async (actualAgent, query) => {
       assert.equal(actualAgent, agent)
       return [{ path: `${query} file`, kind: 'file' }, { path: 'folder', kind: 'directory' }]
@@ -111,12 +111,12 @@ test('plugin adapter calls official-style workspace and session services', async
       return () => { projectionChanged = undefined }
     } },
   }
+  const environmentId = 'environment-test'
   const workspace = {
     id: 'workspace-test',
     title: 'Test workspace',
-    path: root,
+    defaultEnvironmentId: environmentId,
     sessionIds: [],
-    status: async () => 'ok',
   }
   const ctx = {
     attachments: {
@@ -132,6 +132,16 @@ test('plugin adapter calls official-style workspace and session services', async
     workspaceRegistry: {
       list: () => [workspace],
       get: id => String(id) === workspace.id ? workspace : undefined,
+      environments: {
+        get: id => String(id) === environmentId
+          ? { id: environmentId, resources: [{ kind: 'dir', path: root }] }
+          : undefined,
+        mainDirectory: id => {
+          assert.equal(id, environmentId)
+          return root
+        },
+        unavailable: async resources => workspaceMissing ? [...resources] : [],
+      },
     },
     sessionController: {
       resolveAgent: async () => ({ agent }),
@@ -195,6 +205,13 @@ test('plugin adapter calls official-style workspace and session services', async
 
     const listed = await command(socket, nextLine, 'list', 'workspaces')
     assert.equal(listed.workspaces[0].id, workspace.id)
+    assert.equal(listed.workspaces[0].path, root)
+    assert.equal(listed.workspaces[0].status, 'ok')
+    workspaceMissing = true
+    const missing = await command(socket, nextLine, 'list-missing', 'workspaces')
+    assert.equal(missing.workspaces[0].path, root)
+    assert.equal(missing.workspaces[0].status, 'missing-dir')
+    workspaceMissing = false
 
     const created = await command(socket, nextLine, 'create', 'createSession', {
       workspaceId: workspace.id,
@@ -316,11 +333,13 @@ test('plugin adapter calls official-style workspace and session services', async
       workspaceId: workspace.id,
       sessionId: 'dsh-pet-session-test',
     })
+    const peer = { principal: { kind: 'owner' }, signal: new AbortController().signal }
     let pendingBody
     for (let attempt = 0; attempt < 50; attempt += 1) {
       pendingRoute.handler(
         { method: 'GET' },
         { writeHead: status => assert.equal(status, 200), end: body => { pendingBody = JSON.parse(body) } },
+        peer,
       )
       if (pendingBody?.request !== null) break
       await new Promise(resolve => setTimeout(resolve, 10))
@@ -336,6 +355,7 @@ test('plugin adapter calls official-style workspace and session services', async
     await ackRoute.handler(
       ackRequest,
       { writeHead: status => assert.equal(status, 200), end: body => { ackBody = JSON.parse(body) } },
+      peer,
     )
     assert.equal(ackBody.ok, true)
     const opened = await openResponse

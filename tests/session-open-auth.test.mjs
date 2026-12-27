@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-test('session-open queue applies the Harness request-authorization fence', async () => {
+test('session-open queue accepts only a live owner peer', async () => {
   const { apply } = await import('../lib/index.js')
   const routes = new Map()
-  let connection
-  let failServiceLookup = false
   const ctx = {
     on() {},
-    get: () => {
-      if (failServiceLookup) throw new Error('service unavailable')
-      return connection
-    },
+    get: () => undefined,
     attachments: { imageLimits: {} },
     effect: (fn, label) => {
       if (label === 'dsh-pet: status and session-open routes') fn()
@@ -53,15 +48,9 @@ test('session-open queue applies the Harness request-authorization fence', async
     return res.result
   }
 
-  assert.deepEqual(await request(pending), {
-    status: 503,
-    headers: {},
-    body: { ok: false, error: 'authorization-unavailable' },
-  })
-
-  failServiceLookup = true
-  assert.equal((await request(pending)).status, 503)
-  // Harness 0.3 supplies the authenticated peer directly, without a connection service.
+  // Harness 0.4 supplies the authenticated peer directly to the handler.
+  assert.deepEqual(await request(pending), { status: 401, headers: {}, body: undefined })
+  assert.deepEqual(await request(ack, 'POST'), { status: 401, headers: {}, body: undefined })
   const controller = new AbortController()
   const peer = { principal: { kind: 'owner' }, signal: controller.signal }
   assert.equal((await request(pending, 'GET', peer)).status, 200)
@@ -72,25 +61,13 @@ test('session-open queue applies the Harness request-authorization fence', async
   controller.abort()
   assert.equal((await request(pending, 'GET', peer)).status, 401)
   assert.equal((await request(ack, 'POST', peer)).status, 401)
-  failServiceLookup = false
-
-  connection = { requestRejection: () => { throw new Error('authentication unavailable') } }
-  assert.equal((await request(pending)).status, 503)
-
-  connection = { requestRejection: () => 401 }
-  assert.deepEqual(await request(pending), { status: 401, headers: {}, body: undefined })
-  assert.deepEqual(await request(ack, 'POST'), { status: 401, headers: {}, body: undefined })
-
-  connection = { requestRejection: () => 403 }
-  assert.equal((await request(ack, 'POST')).status, 403)
-
-  connection = { requestRejection: () => undefined }
-  assert.deepEqual(await request(pending), {
+  const livePeer = { principal: { kind: 'owner' }, signal: new AbortController().signal }
+  assert.deepEqual(await request(pending, 'GET', livePeer), {
     status: 200,
     headers: {},
     body: { request: null },
   })
-  assert.deepEqual(await request(ack, 'POST'), {
+  assert.deepEqual(await request(ack, 'POST', livePeer), {
     status: 404,
     headers: {},
     body: { ok: false, error: 'unknown-request' },

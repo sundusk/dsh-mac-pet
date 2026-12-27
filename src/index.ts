@@ -12,8 +12,8 @@ import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { PromptContentPart } from '@deepseek-ai/dsh-api-session-controller'
-import type {} from '@deepseek-ai/dsh-workspace'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import type { Session, SessionOrigin } from '@deepseek-ai/dsh-session'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
@@ -239,7 +239,7 @@ export function apply(ctx: Context): void {
     running: boolean
     blank: boolean
     parentSessionId?: string
-    origin?: 'subagent'
+    origin?: SessionOrigin
     cwd?: string
   }[]): DshPetTask[] => summaries.flatMap(summary => {
     // The task center is for ordinary user sessions only. Child Agent rows
@@ -465,6 +465,20 @@ export function apply(ctx: Context): void {
   const optionalService = (name: string): unknown =>
     (ctx as unknown as { get?: (name: string, strict?: boolean) => unknown }).get?.(name, false)
 
+  // Harness 0.4 moved a Workspace's directory into the default environment it
+  // owns. Read the main directory through the environment store and use the
+  // store's own check for the availability flag DSH Pet.app displays.
+  const workspaceDirectory = async (
+    workspace: Workspace,
+  ): Promise<{ path: string; status: DshPetWorkspace['status'] }> => {
+    const environments = ctx.workspaceRegistry.environments
+    const environment = environments.get(workspace.defaultEnvironmentId)
+    if (environment === undefined) return { path: '', status: 'missing-dir' }
+    const path = environments.mainDirectory(workspace.defaultEnvironmentId)
+    const unavailable = await environments.unavailable([environment.resources[0]])
+    return { path, status: unavailable.length === 0 ? 'ok' : 'missing-dir' }
+  }
+
   const requireWorkspaceSession = (workspaceId: string, sessionId: string): void => {
     const workspace = ctx.workspaceRegistry.get(workspaceId as never)
     if (workspace === undefined || !workspace.sessionIds.some(candidate => String(candidate) === sessionId)) {
@@ -504,13 +518,16 @@ export function apply(ctx: Context): void {
       attachments: { imageLimits: ImageAttachmentLimits }
     }).attachments.imageLimits,
     listWorkspaces: async (): Promise<readonly DshPetWorkspace[]> => Promise.all(
-      ctx.workspaceRegistry.list().map(async workspace => ({
-        id: String(workspace.id),
-        title: workspace.title,
-        path: workspace.path,
-        status: await workspace.status(),
-        sessionIds: workspace.sessionIds.map(String),
-      })),
+      ctx.workspaceRegistry.list().map(async workspace => {
+        const directory = await workspaceDirectory(workspace)
+        return {
+          id: String(workspace.id),
+          title: workspace.title,
+          path: directory.path,
+          status: directory.status,
+          sessionIds: workspace.sessionIds.map(String),
+        }
+      }),
     ),
     listTasks: async (): Promise<readonly DshPetTask[]> => {
       if (refreshTaskSnapshot !== undefined) return refreshTaskSnapshot()
@@ -655,55 +672,25 @@ export function apply(ctx: Context): void {
     }
   }, 'dsh-pet: local bridges')
 
-  // Harness 0.3 authenticates named routes before dispatch and passes a live
-  // PeerScope. Older hosts call handlers with two arguments and require the
-  // connection service check below.
+  // Harness 0.4 authenticates named routes before dispatch and passes a live
+  // owner PeerScope. Reject a handler reached without a live owner peer.
   type WebPeer = { readonly principal: { readonly kind: string }; readonly signal: AbortSignal }
 
   const rejectUnauthorizedRequest = (
-    req: IncomingMessage,
     res: ServerResponse,
     peer: WebPeer | undefined,
-    unavailableBody: unknown,
   ): boolean => {
-    if (peer !== undefined) {
-      if (peer.signal?.aborted === false && peer.principal?.kind === 'owner') return false
-      res.writeHead(peer.signal?.aborted === false ? 403 : 401)
-      res.end()
-      return true
-    }
-
-    let connection: { requestRejection?: (request: IncomingMessage) => number | undefined } | undefined
-    try {
-      connection = ctx.get('connection') as typeof connection
-    } catch {
-      json(res, 503, unavailableBody)
-      return true
-    }
-    if (typeof connection?.requestRejection !== 'function') {
-      json(res, 503, unavailableBody)
-      return true
-    }
-    let rejection: number | undefined
-    try {
-      rejection = connection.requestRejection(req)
-    } catch {
-      json(res, 503, unavailableBody)
-      return true
-    }
-    if (rejection !== undefined) {
-      res.writeHead(rejection)
-      res.end()
-      return true
-    }
-    return false
+    if (peer?.signal?.aborted === false && peer.principal?.kind === 'owner') return false
+    res.writeHead(peer?.signal?.aborted === false ? 403 : 401)
+    res.end()
+    return true
   }
 
   const sessionOpenPendingRoute: WebRoute = {
     kind: 'exact',
     path: '/api/dsh-pet/session-open/pending',
     handler: (req: IncomingMessage, res: ServerResponse, peer?: WebPeer): void => {
-      if (rejectUnauthorizedRequest(req, res, peer, { ok: false, error: 'authorization-unavailable' })) return
+      if (rejectUnauthorizedRequest(res, peer)) return
       if (req.method !== 'GET') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return
@@ -730,7 +717,7 @@ export function apply(ctx: Context): void {
     kind: 'exact',
     path: '/api/dsh-pet/session-open/ack',
     handler: async (req: IncomingMessage, res: ServerResponse, peer?: WebPeer): Promise<void> => {
-      if (rejectUnauthorizedRequest(req, res, peer, { ok: false, error: 'authorization-unavailable' })) return
+      if (rejectUnauthorizedRequest(res, peer)) return
       if (req.method !== 'POST') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return
@@ -812,7 +799,7 @@ export function apply(ctx: Context): void {
     kind: 'exact',
     path: '/api/dsh-pet/install-status',
     handler: async (req, res, peer?: WebPeer): Promise<void> => {
-      if (rejectUnauthorizedRequest(req, res, peer, { status: 'unknown' })) return
+      if (rejectUnauthorizedRequest(res, peer)) return
       if (req.method !== 'GET') {
         json(res, 405, { ok: false, error: 'method-not-allowed' })
         return
