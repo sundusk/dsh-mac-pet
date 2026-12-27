@@ -1,8 +1,8 @@
 <h1 align="center">dsh-mac-pet</h1>
 
 <p align="center">
-  以鲸鱼娘的像素形象，把 DeepSeek Harness 的 Agent 状态带到 macOS 桌面<br>
-  随时查看任务、接收提醒、发送消息
+  一款陪伴 DeepSeek Harness 工作的 macOS 桌宠<br>
+  查看任务状态、接收提醒，并从桌面发送消息
 </p>
 
 <p align="center">
@@ -19,16 +19,14 @@
 
 ## 这是什么？
 
-**dsh-mac-pet** 是 DeepSeek Harness 的 macOS 桌面伴侣项目，包含 **DSH Pet** 应用和同名桥接插件。它默认以鲸鱼娘的形象显示 Agent 状态：
-待机、思考、等待授权或回答、完成和失败都有对应动作。你可以把桌宠拖到屏幕任意位置，
-通过状态气泡和任务卡片了解进度，也能直接从桌面向 Harness 发送消息；浏览器最小化后仍可使用。
+**dsh-mac-pet** 是 DeepSeek Harness 的 macOS 桌面伴侣，包含 **DSH Pet** 应用和 `dsh-mac-pet` 桥接插件。应用默认使用鲸鱼娘形象，根据待机、思考、等待授权或回答、完成和失败等状态切换动作。
 
-鲸鱼娘沿用原始造型与动作，支持状态切换、待机时双击挥手和左右拖拽奔跑。可在设置面板中调整形象、大小与交互方式。
+桌宠可以拖到屏幕上的任意位置。你可以通过状态气泡和任务卡片查看进度、打开对应会话，也可以从桌面向 Harness 发送消息。应用支持自定义宠物形象、大小和交互方式，以及导入兼容的 Codex 宠物。
 
 ### 项目组成
 
 - **DSH Pet.app**：以鲸鱼娘为默认形象的 macOS 桌宠应用，提供状态气泡、任务卡片与消息输入
-- **DSH Pet 桥接插件**（包名 `dsh-mac-pet`）：订阅 Agent 会话事件，提供 HTTP/状态 Socket 接口、用户级命令 Socket，以及安装桌宠引导和桌宠会话跳转；无插件设置项
+- **dsh-mac-pet 桥接插件**：连接 Harness 与桌面应用，提供会话状态、消息通道、安装引导和会话跳转；无插件设置项
 
 桌面 App 与桥接插件共用同一版本号，取自 [package.json](package.json)；已发布的 `DSH-Pet.app.zip` 安装包可从 [GitHub Releases](https://github.com/sundusk/dsh-mac-pet/releases/latest) 下载，安装脚本也会自动获取最新发布的安装包。
 
