@@ -542,7 +542,11 @@ instance_socket_probe() {
     local socket_path="$1"
     [ -S "$socket_path" ] || return 1
     if command -v lsof >/dev/null 2>&1; then
-        lsof -a -p "$HARNESS_PID" -U -Fn 2>/dev/null | grep -Fx "n$socket_path" >/dev/null
+        # Linux lsof may append stream metadata to the name field.
+        lsof -a -p "$HARNESS_PID" -U -Fn 2>/dev/null | grep -Fx \
+            -e "n$socket_path" \
+            -e "n$socket_path type=STREAM" \
+            -e "n$socket_path type=STREAM (LISTEN)" >/dev/null
         return $?
     fi
     if command -v nc >/dev/null 2>&1; then

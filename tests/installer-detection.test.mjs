@@ -63,6 +63,27 @@ async function listen(path) {
   return server
 }
 
+test('installer matches exact lsof socket names with or without Linux stream metadata', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-pet-lsof-'))
+  const socket = join(root, 'status test.sock')
+  const server = await listen(socket)
+  try {
+    const probe = suffix => spawnSync('bash', ['-c', `${helperSource}
+      lsof() { printf '%s\\n' "$LSOF_NAME"; }
+      instance_socket_probe "$1"
+    `, 'probe', socket], {
+      env: { ...process.env, LSOF_NAME: `n${socket}${suffix}` },
+    }).status
+    for (const suffix of ['', ' type=STREAM', ' type=STREAM (LISTEN)']) {
+      assert.equal(probe(suffix), 0, suffix)
+    }
+    assert.equal(probe('.other type=STREAM (LISTEN)'), 1)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('installer discovers a matching instance manifest and both active sockets', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-pet-installer-'))
   const home = join(root, 'home')
