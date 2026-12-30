@@ -14,3 +14,12 @@
 4. 如果桥接插件有相关变更，还要检查对应 Harness 的插件更新和加载状态；不得擅自停止或重启 Harness 会话。
 
 普通代码修改、仅提交或上传 GitHub，不自动替换本机应用。发布到 GitHub Release 是独立操作，需用户明确要求。
+
+# npm 发布与国内镜像同步
+
+每次将 `dsh-mac-pet` 发布到 npm 后，必须完成以下步骤：
+
+1. 主动向 `https://registry.npmmirror.com/-/package/dsh-mac-pet/syncs` 发送 PUT 请求，提交 JSON `{"sync_upstream":true}`。使用返回的任务 ID 查询同一路径下的 `/<任务 ID>`，等待同步成功。
+2. 分别显式指定 npm 官方源（`https://registry.npmjs.org/`）和国内镜像源（`https://registry.npmmirror.com/`），优先使用 Harness 自带的 pnpm 查询裸包名和本次发布的精确版本。确认两个源的 `latest` 均指向预期最新版，且都能查到本次发布版本。
+3. 为每个源使用独立空缓存，通过 `npm pack dsh-mac-pet@latest --ignore-scripts` 实际下载安装包，核对包名、版本和两个源的文件哈希。发布到 `latest` 时还须与本次发布的 tarball 逐字节比对。
+4. 如遇同步延迟或旧缓存，间隔重试。只有两个源都验证通过，才能报告发布验证完成。若仍失败，明确说明官方发布状态、镜像同步状态和未通过的检查。
