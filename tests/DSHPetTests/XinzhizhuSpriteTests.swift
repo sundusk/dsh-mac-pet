@@ -67,8 +67,15 @@ final class XinzhizhuSpriteTests: XCTestCase {
                 elapsed += duration
             }
             let end = try XCTUnwrap(atlas.frame(for: animation, elapsed: elapsed + 0.001))
-            let expected = animation.playback == .onceThenHold ? durations.count - 1 : 0
+            let expected = animation == .failed ? durations.count - 1 : 0
             XCTAssertTrue(samePixels(end, source[CodexSpriteAtlas.row(for: animation)][expected]))
+            if animation == .done {
+                let landing = source[CodexSpriteAtlas.row(for: animation)][durations.count - 1]
+                let held = try XCTUnwrap(atlas.frame(for: animation, elapsed: 2 * elapsed))
+                let still = try XCTUnwrap(atlas.frame(for: animation, elapsed: 0, reduceMotion: true))
+                XCTAssertTrue(samePixels(held, landing))
+                XCTAssertTrue(samePixels(still, landing))
+            }
             XCTAssertTrue(samePixels(
                 try XCTUnwrap(atlas.frame(for: animation, elapsed: -1)),
                 source[CodexSpriteAtlas.row(for: animation)][0]

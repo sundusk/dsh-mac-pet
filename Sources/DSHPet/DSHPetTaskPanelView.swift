@@ -8,7 +8,8 @@ struct DSHPetTaskPanelView: View {
     private let cardHeight: CGFloat = 60
 
     var body: some View {
-        VStack(spacing: 10) {
+        // 340 − 24 内边距 − 24 标题 − 18 底栏 − 12 间距 = 262，完整容纳四张卡片。
+        VStack(spacing: 6) {
             header
 
             Group {
@@ -205,7 +206,7 @@ struct DSHPetTaskPanelView: View {
 
     @ViewBuilder
     private func statusIcon(_ task: DSHPetTaskSummary) -> some View {
-        if task.taskRunning || task.running {
+        if !task.waitingForUser && (task.taskRunning || task.running) {
             ProgressView()
                 .controlSize(.small)
                 .frame(width: 22, height: 22)

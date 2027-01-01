@@ -206,7 +206,7 @@ private struct PetWithBubble: View {
             if let text {
                 SpeechBubble(text: text, color: color)
                     .offset(y: size * (skin.isSprite ? (settings.glowEnabled ? 0.55 : 0.10) : 0.5)
-                        - DSHPetView.bubbleHeight - DSHPetView.tailGap)
+                        - DSHPetView.bubbleHeight - (skin.isSprite ? DSHPetView.spriteBubbleGap : DSHPetView.tailGap))
             }
         }
     }

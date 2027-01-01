@@ -77,12 +77,13 @@ struct CodexSpriteAtlas {
         }
     }
 
-    func frame(for animation: XiaoyuAnimation, elapsed: TimeInterval) -> CGImage? {
+    func frame(for animation: XiaoyuAnimation, elapsed: TimeInterval, reduceMotion: Bool = false) -> CGImage? {
         let row = Self.row(for: animation)
         let count = animation == .disconnected ? 1
             : importedFrameCounts?[row] ?? (animation == .idle ? idleFrameCount : animation.frameDurations.count)
         return cells[row][animation.frameIndex(
-            elapsed: elapsed, frameCount: count, durations: animation == .idle ? idleFrameDurations : nil
+            elapsed: elapsed, frameCount: count, durations: animation == .idle ? idleFrameDurations : nil,
+            reduceMotion: reduceMotion
         )]
     }
 

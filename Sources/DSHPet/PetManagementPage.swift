@@ -323,7 +323,8 @@ private struct PetPackagePreview: View {
     var body: some View {
         let animation = mood == "wave" ? XiaoyuAnimation.wave : XiaoyuAnimation.animation(for: mood)
         TimelineView(.animation(minimumInterval: animation.minimumFrameInterval, paused: reduceMotion)) { timeline in
-            if let frame = atlas.frame(for: animation, elapsed: reduceMotion ? 0 : timeline.date.timeIntervalSince(startedAt)) {
+            if let frame = atlas.frame(for: animation, elapsed: timeline.date.timeIntervalSince(startedAt),
+                                       reduceMotion: reduceMotion) {
                 Image(decorative: frame, scale: 1, orientation: .up)
                     .resizable()
                     .interpolation(.none)
@@ -334,6 +335,6 @@ private struct PetPackagePreview: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .onChange(of: mood) { startedAt = Date() }
+        .onChange(of: animation) { startedAt = Date() }
     }
 }

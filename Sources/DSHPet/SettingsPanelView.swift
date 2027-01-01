@@ -293,17 +293,10 @@ private struct AppearanceSettingsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsPageHeader(title: "桌宠外观", subtitle: "让桌面伙伴更合你的习惯。")
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 0) {
-                    appearanceControls.frame(width: 440)
-                    Divider().padding(.horizontal, 18)
-                    appearancePreview
-                        .frame(width: 300)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    appearanceControls
-                    appearancePreview
-                }
+            HStack(alignment: .top, spacing: 0) {
+                appearanceControls.frame(minWidth: 370, maxWidth: 440)
+                Divider().padding(.horizontal, 18)
+                appearancePreview.frame(minWidth: 270, maxWidth: 300)
             }
 
         }
@@ -353,7 +346,7 @@ private struct AppearanceSettingsPage: View {
                     .frame(width: 64)
                     Text("px").foregroundStyle(.secondary)
                 }
-                .frame(width: 310)
+                .frame(maxWidth: 310)
             }
             .padding(.vertical, 15)
 
@@ -454,8 +447,11 @@ struct PetPreview: View {
     @ObservedObject var settings: PetSettings
     @ObservedObject var library: CustomPetLibrary
     let mood: String
-    @State private var phase = false
     private var previewColor: Color { settings.moodColors[mood] ?? settings.disconnectedColor }
+    private var bubbleText: String? {
+        guard settings.showStatusBubble, mood != "idle" else { return nil }
+        return moodColorConfigs.first(where: { $0.mood == mood })?.label
+    }
 
     init(settings: PetSettings, mood: String) {
         self.init(settings: settings, library: .shared, mood: mood)
@@ -469,12 +465,13 @@ struct PetPreview: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let bubbleHeight: CGFloat = settings.showStatusBubble && mood != "idle" ? 34 : 0
-            let heightFactor: CGFloat = settings.skin.isSprite ? (settings.glowEnabled ? 1.55 : 1.10) : 1
+            let gap = settings.skin.isSprite ? DSHPetView.spriteBubbleGap : DSHPetView.tailGap
+            let bubbleHeight = bubbleText == nil ? 0 : DSHPetView.bubbleHeight + gap
+            let heightFactor: CGFloat = settings.skin.isSprite ? 1.10 : 1.04
             let widthFactor: CGFloat = settings.skin.isSprite && settings.glowEnabled ? 1.55 : 1
             let previewSize = min(settings.ballSize, min(
-                max(1, geometry.size.height - bubbleHeight) / (heightFactor * 1.02),
-                max(1, geometry.size.width - 20) / (widthFactor * 1.02)
+                max(1, geometry.size.height - bubbleHeight) / heightFactor,
+                max(1, geometry.size.width - 20) / widthFactor
             ))
             let customAvailable: Bool = {
                 if case .custom = settings.skin {
@@ -483,55 +480,57 @@ struct PetPreview: View {
                 return true
             }()
 
-            VStack(spacing: 4) {
-                if settings.showStatusBubble {
-                    let label = mood == "disconnected" ? "未连接" : moodColorConfigs.first(where: { $0.mood == mood })?.label
-                    if let label, mood != "idle" {
-                        Text(label).font(.caption.weight(.medium)).foregroundStyle(.primary)
-                            .padding(.horizontal, 10).padding(.vertical, 5).background(.thinMaterial, in: Capsule())
-                            .frame(height: 30)
-                    }
+            Group {
+                if settings.skin.isSprite && customAvailable {
+                    XiaoyuSpriteView(skin: settings.skin, mood: mood, color: previewColor, size: previewSize, glowEnabled: settings.glowEnabled, interactionTriggeredAt: nil, dragDirection: nil)
+                } else {
+                    DSHPetPreview(settings: settings, mood: mood, color: previewColor, diameter: previewSize)
                 }
-                Group {
-                    if settings.skin.isSprite && customAvailable {
-                        XiaoyuSpriteView(skin: settings.skin, mood: mood, color: previewColor, size: previewSize, glowEnabled: settings.glowEnabled, interactionTriggeredAt: nil, dragDirection: nil)
-                    } else {
-                        DSHPetPreview(settings: settings, mood: mood, color: previewColor, diameter: previewSize)
-                    }
-                }
-                // Center the pet itself; its glow canvas is taller and bottom-aligned.
-                .frame(width: previewSize, height: previewSize, alignment: .bottom)
-                .scaleEffect(phase ? 1.02 : 0.98)
-                .animation(.easeInOut(duration: settings.breathingSpeed).repeatForever(autoreverses: true), value: phase)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
             }
+            // Anchor the bubble to the pet, independently of the larger glow canvas.
+            .frame(width: previewSize, height: settings.skin.isSprite ? previewSize : previewSize * heightFactor,
+                   alignment: settings.skin.isSprite ? .bottom : .center)
+            .overlay(alignment: .top) {
+                if let bubbleText {
+                    SpeechBubble(text: bubbleText, color: previewColor)
+                        .offset(y: -bubbleHeight)
+                }
+            }
+            .padding(.top, bubbleHeight)
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
         }
-        .onAppear { phase = true }
     }
 }
 
 private struct DSHPetPreview: View {
     @ObservedObject var settings: PetSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let mood: String
     let color: Color
     let diameter: CGFloat
     var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: reduceMotion)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            let wave = (sin(time * 2 * .pi / settings.breathingSpeed) + 1) / 2
+            artwork(eyeScale: reduceMotion ? 1 : DSHPetView.blinkScale(at: time))
+                .scaleEffect(reduceMotion ? 1 : 0.90 + 0.14 * wave)
+                .opacity(reduceMotion ? 1 : 0.55 + 0.45 * wave)
+        }
+    }
+
+    private func artwork(eyeScale: CGFloat) -> some View {
         ZStack {
             Circle().fill(RadialGradient(colors: [color, color.opacity(0.7)], center: .topLeading, startRadius: 0, endRadius: diameter))
                 .frame(width: diameter, height: diameter)
                 .shadow(color: settings.glowEnabled ? color.opacity(0.8) : .clear, radius: diameter * 0.16)
             if settings.showEyes {
                 let eyeFill = StatusBallAppearance.eyeColor(for: mood, configured: settings.eyeColor.color)
-                TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { timeline in
-                    let eyeScale = DSHPetView.blinkScale(at: timeline.date.timeIntervalSinceReferenceDate)
-                    HStack(spacing: diameter * 0.13) {
-                        Capsule().fill(eyeFill).frame(width: diameter * 0.1, height: diameter * 0.18)
-                        Capsule().fill(eyeFill).frame(width: diameter * 0.1, height: diameter * 0.18)
-                    }
-                    .scaleEffect(y: eyeScale, anchor: .center)
+                HStack(spacing: diameter * 0.13) {
+                    Capsule().fill(eyeFill).frame(width: diameter * 0.1, height: diameter * 0.18)
+                    Capsule().fill(eyeFill).frame(width: diameter * 0.1, height: diameter * 0.18)
                 }
+                .scaleEffect(y: eyeScale, anchor: .center)
             }
             Circle().fill(RadialGradient(colors: [.white.opacity(0.6), .clear], center: UnitPoint(x: 0.35, y: 0.28), startRadius: 0, endRadius: diameter * 0.6))
                 .frame(width: diameter * 0.82, height: diameter * 0.82).blendMode(.screen)
@@ -856,7 +855,7 @@ private struct HarnessConnectionSettingsPage: View {
                                     }
                                 }
                                 .labelsHidden()
-                                .frame(width: 245)
+                                .frame(maxWidth: 245)
                             }
                             Divider().opacity(0.45)
                             HStack(spacing: 12) {
@@ -902,7 +901,7 @@ private struct HarnessConnectionSettingsPage: View {
                     }
                     .padding(.top, 14)
                 }
-                .frame(width: 440, alignment: .leading)
+                .frame(minWidth: 375, maxWidth: 440, alignment: .leading)
 
                 Divider()
 
@@ -926,7 +925,7 @@ private struct HarnessConnectionSettingsPage: View {
                     }
                     .padding(.top, 14)
                 }
-                .frame(width: 290, alignment: .leading)
+                .frame(minWidth: 265, maxWidth: 290, alignment: .leading)
             }
         }
     }
@@ -996,6 +995,7 @@ private struct ConnectionHelpStep: View {
                 .frame(width: 23, height: 23)
                 .background(Color.secondary.opacity(0.14), in: Circle())
             Text(text).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

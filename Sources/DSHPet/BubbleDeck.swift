@@ -169,7 +169,7 @@ enum DSHPetBubbleDeckBuilder {
         let visible = Array(attention.prefix(maxTaskPages))
         let aggregateMood = aggregateActionMood(from: attention, now: now)
         let labelMood = aggregateLabelMood(from: attention, actionMood: aggregateMood)
-        let aggregateTitle = MoodColorMap.aggregateLabel(for: labelMood, taskCount: total)
+        let aggregateTitle = aggregateLabel(for: labelMood, in: attention)
         let aggregate = DSHPetBubblePage(
             id: "aggregate",
             kind: .aggregate,
@@ -283,7 +283,10 @@ enum DSHPetBubbleDeckBuilder {
             return $0.1.task.sessionID < $1.1.task.sessionID
         })?.1 else { return "idle" }
 
-        let task = primary.task
+        return aggregateMood(for: primary.task)
+    }
+
+    private static func aggregateMood(for task: DSHPetTaskSummary) -> String {
         if isWaitingForUser(task) {
             return task.mood == "authorizing" ? "authorizing" : "questioning"
         }
@@ -294,6 +297,32 @@ enum DSHPetBubbleDeckBuilder {
         if isCompleted(task) { return "done" }
         if isStopped(task) { return "stopped" }
         return "idle"
+    }
+
+    private static func aggregateLabel(for mood: String, in inputs: [DSHPetBubbleTaskInput]) -> String {
+        // Count all attention tasks, including unread results whose animation
+        // has ended and tasks beyond the five visible pages.
+        let count = inputs.lazy.filter { input in
+            let candidate = aggregateMood(for: input.task)
+            if mood == "jumping" || mood == "waiting" {
+                return candidate == "jumping" || candidate == "waiting"
+            }
+            return candidate == mood
+        }.count
+        if count == inputs.count {
+            return MoodColorMap.aggregateLabel(for: mood, taskCount: inputs.count)
+        }
+        let status: String
+        switch mood {
+        case "authorizing": status = "待授权"
+        case "questioning": status = "待回答"
+        case "jumping", "waiting": status = "进行中"
+        case "failed": status = "失败"
+        case "done": status = "已完成"
+        case "stopped": status = "已停止"
+        default: return "\(inputs.count) 个任务"
+        }
+        return "共 \(inputs.count) 项 · \(count) 项\(status)"
     }
 
     private static func aggregateLabelMood(

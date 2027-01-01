@@ -170,7 +170,8 @@ final class DSHPetModel: ObservableObject {
 
     func setComposerHovering(_ hovering: Bool) {
         guard barPhase != .composer else { return }
-        barPhase = hovering || taskPanelMode != .closed ? .hovering : .resting
+        let phase: DSHPetBarPhase = hovering || taskPanelMode != .closed ? .hovering : .resting
+        if barPhase != phase { barPhase = phase }
     }
 
     func openComposer(focus: Bool = false) {

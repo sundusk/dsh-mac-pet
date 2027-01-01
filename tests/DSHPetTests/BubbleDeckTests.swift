@@ -18,8 +18,8 @@ final class BubbleDeckTests: XCTestCase {
         XCTAssertEqual(deck.pages.count, 5)
         XCTAssertTrue(deck.pages[0].isAggregate)
         XCTAssertEqual(deck.pages[0].mood, "authorizing")
-        XCTAssertEqual(deck.pages[0].title, "4 个任务等待操作")
-        XCTAssertEqual(deck.pages[0].bubbleText, "4 个任务等待操作")
+        XCTAssertEqual(deck.pages[0].title, "共 4 项 · 1 项待授权")
+        XCTAssertEqual(deck.pages[0].bubbleText, "共 4 项 · 1 项待授权")
 
         let waitingPage = deck.pages.first { $0.taskID == "b" }
         XCTAssertEqual(waitingPage?.bubbleText, "等待你的授权")
@@ -39,6 +39,40 @@ final class BubbleDeckTests: XCTestCase {
         let completedPage = deck.pages.first { $0.taskID == "d" }
         XCTAssertEqual(completedPage?.mood, "done")
         XCTAssertEqual(completedPage?.bubbleText, "搞定啦")
+    }
+
+    func testAggregateSeparatesApprovalAndAnswerCountsBeyondVisiblePages() {
+        let inputs = (0..<5).map { input(running("task-\($0)")) } + [
+            input(waiting("a", mood: "questioning")),
+            input(waiting("b", mood: "questioning")),
+            input(waiting("c", mood: "authorizing")),
+        ]
+        let deck = DSHPetBubbleDeckBuilder.build(inputs: inputs, now: now)
+        XCTAssertEqual(deck.pages.count, 6)
+        XCTAssertEqual(deck.pages.first?.mood, "questioning")
+        XCTAssertEqual(deck.pages.first?.title, "共 8 项 · 2 项待回答")
+    }
+
+    func testAggregateCountsUnreadResultsAfterHoldWithoutReplayingAnimation() {
+        let inputs = [
+            input(failed("a"), holdUntil: 99),
+            input(failed("b"), unread: false),
+            input(completed("c"), holdUntil: 101),
+        ]
+        let held = DSHPetBubbleDeckBuilder.build(inputs: inputs, now: now)
+        XCTAssertEqual(held.pages.first?.mood, "done")
+        XCTAssertEqual(held.pages.first?.title, "共 2 项 · 1 项已完成")
+        let expired = DSHPetBubbleDeckBuilder.build(inputs: inputs, now: 102)
+        XCTAssertEqual(expired.pages.first?.mood, "idle")
+        XCTAssertEqual(expired.pages.first?.title, "共 2 项 · 1 项失败")
+    }
+
+    func testAggregateGroupsThinkingAndToolCallsAsRunning() {
+        let inputs = [input(running("a")), input(running("b", mood: "waiting"))]
+        let runningDeck = DSHPetBubbleDeckBuilder.build(inputs: inputs, now: now)
+        XCTAssertEqual(runningDeck.pages.first?.title, "2 个任务进行中")
+        let mixed = DSHPetBubbleDeckBuilder.build(inputs: inputs + [input(completed("c"))], now: now)
+        XCTAssertEqual(mixed.pages.first?.title, "共 3 项 · 2 项进行中")
     }
 
     func testStoppedTaskOnlyAppearsDuringItsResultHold() {

@@ -13,7 +13,8 @@ final class PetPreviewTests: XCTestCase {
         settings.skin = .classic
         settings.glowEnabled = false
         settings.showStatusBubble = true
-        for mood in ["idle", "waiting"] {
+        settings.disconnectedColor = .blue
+        for mood in ["idle", "waiting", "disconnected"] {
             var centers: [CGFloat] = []
             for size: CGFloat in [60, 128, 192, 200] {
                 settings.ballSize = size
@@ -21,7 +22,9 @@ final class PetPreviewTests: XCTestCase {
                     .frame(width: 272, height: 218))
                 renderer.scale = 1
                 let image = try XCTUnwrap(renderer.cgImage)
-                let bounds = try petBounds(in: image)
+                let bands = try coloredBands(in: image)
+                let bounds = try XCTUnwrap(bands.max { $0.height < $1.height })
+                XCTAssertEqual(bands.count > 1, mood == "waiting", "Unexpected bubble visibility for \(mood)")
                 centers.append(bounds.midY)
                 XCTAssertEqual(bounds.width, bounds.height, accuracy: 2,
                                "The round pet must fit without its bottom being clipped at size \(size)")
@@ -32,7 +35,9 @@ final class PetPreviewTests: XCTestCase {
         }
     }
 
-    private func petBounds(in image: CGImage) throws -> CGRect {
+    // The bubble now has a colored outline too. Separate it from the larger
+    // ball at the transparent gap so both can be measured in the same render.
+    private func coloredBands(in image: CGImage) throws -> [CGRect] {
         let width = image.width
         let height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -40,18 +45,25 @@ final class PetPreviewTests: XCTestCase {
             bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        var minX = width, minY = height, maxX = -1, maxY = -1
+        var bands: [CGRect] = []
+        var band = CGRect.null
         for y in 0..<height {
+            var minX = width, maxX = -1
             for x in 0..<width {
                 let index = (y * width + x) * 4
                 let channels = pixels[index...index + 2]
                 if pixels[index + 3] > 80 && Int(channels.max()!) - Int(channels.min()!) > 20 {
                     minX = min(minX, x); maxX = max(maxX, x)
-                    minY = min(minY, y); maxY = max(maxY, y)
                 }
             }
+            if maxX >= minX {
+                band = band.union(CGRect(x: minX, y: y, width: maxX - minX + 1, height: 1))
+            } else if !band.isNull {
+                bands.append(band)
+                band = .null
+            }
         }
-        XCTAssertGreaterThanOrEqual(maxX, minX, "Expected the pet to render")
-        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        if !band.isNull { bands.append(band) }
+        return bands
     }
 }

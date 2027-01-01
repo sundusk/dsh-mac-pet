@@ -46,10 +46,22 @@ final class DSHPetPanel: NSPanel {
         return true
     }
 
+    var idleWidth: CGFloat {
+        let settings = PetSettings.shared
+        return DSHPetView.panelWidth(for: settings.skin, size: settings.ballSize,
+                                     glowEnabled: settings.glowEnabled, bubble: nil)
+    }
+
+    func clearSavedPosition() {
+        UserDefaults.standard.removeObject(forKey: PositionKeys.x)
+        UserDefaults.standard.removeObject(forKey: PositionKeys.y)
+    }
+
     /// 拖拽结束时保存当前位置（受「记住位置」设置控制）
     func persistPosition() {
         guard PetSettings.shared.rememberPosition else { return }
-        UserDefaults.standard.set(Double(frame.origin.x), forKey: PositionKeys.x)
+        // 启动时窗口还没有气泡，按启动宽度保存左边界才能还原同一水平中心。
+        UserDefaults.standard.set(Double(frame.midX - idleWidth / 2), forKey: PositionKeys.x)
         UserDefaults.standard.set(Double(frame.origin.y), forKey: PositionKeys.y)
         appLog.info("persistPosition -> \(Int(self.frame.origin.x)),\(Int(self.frame.origin.y))")
     }
@@ -381,15 +393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.taskPanel = p
     }
 
-    private func positionAtBottomRight(_ panel: NSPanel) {
+    private func positionAtBottomRight(_ panel: DSHPetPanel) {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main
                 ?? NSScreen.screens.first else { return }
-        let inset: CGFloat = 16
-        let origin = NSPoint(
-            x: screen.visibleFrame.maxX - panel.frame.width - inset,
-            y: screen.visibleFrame.minY + inset
-        )
+        let origin = Self.defaultPetOrigin(size: panel.frame.size, visible: screen.visibleFrame, idleWidth: panel.idleWidth)
         panel.setFrameOrigin(origin)
         appLog.info("positionAtBottomRight -> \(Int(origin.x)),\(Int(origin.y)) on visibleFrame \(Int(screen.visibleFrame.minX)),\(Int(screen.visibleFrame.minY)) \(Int(screen.visibleFrame.width))x\(Int(screen.visibleFrame.height))")
     }
@@ -413,6 +421,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func resetPositionRequested() {
         guard let panel else { return }
         positionAtBottomRight(panel)
+        panel.clearSavedPosition()
+        updateComposerPanel()
+        updateTaskPanel()
     }
 
     // MARK: - 设置联动
@@ -431,7 +442,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.setFrame(self.panelFrame(
                     ballSize: newSize, skin: skin, glowEnabled: glowEnabled, bubble: bubble
                 ), display: true)
-                self.updateComposerPanel()
                 self.updateHover()
             }
     }
@@ -476,8 +486,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !frame.equalTo(panel.frame) {
                     panel.setFrame(frame, display: true)
                     appLog.info("panel frame -> \(Int(frame.width))x\(Int(frame.height)) bubble=\(bubble != nil)")
-                    self.updateHover()
                 }
+                // 大尺寸光晕可能比气泡还高，面板尺寸不变也要同步命中区域。
+                self.updateHover()
             }
     }
 
@@ -543,11 +554,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let bubbleCanReceiveInput = bubble.interactive || bubble.taskID != nil
             if bubbleCanReceiveInput {
                 let bubbleHeight = DSHPetView.bubbleSpaceHeight(for: bubble)
-                    + (settings.skin.isSprite ? DSHPetView.tailGap : 0)
                 let bubbleWidth = bubble.isMulti ? DSHPetView.multiBubblePanelWidth : panel.frame.width
                 let rect = NSRect(
                     x: panel.frame.midX - bubbleWidth / 2,
-                    y: panel.frame.maxY - bubbleHeight,
+                    y: panel.frame.minY + DSHPetView.bubbleBottom(for: settings.skin, size: d),
                     width: bubbleWidth,
                     height: bubbleHeight
                 )
@@ -634,14 +644,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for: model.barPhase,
             expandedComposerSize: expandedComposerSize
         )
-        composerPanel.setFrame(composerFrame(size: size), display: true)
-        if model.barPhase == .composer {
-            composerPanel.ignoresMouseEvents = false
-        } else {
-            composerPanel.ignoresMouseEvents = settings.clickThroughMode != .never
-                && model.barPhase != .hovering
+        let frame = composerFrame(size: size)
+        if !composerPanel.frame.equalTo(frame) {
+            composerPanel.setFrame(frame, display: true)
         }
-        composerPanel.orderFrontRegardless()
+        if let taskPanel, taskPanel.isVisible, model.taskPanelMode != .closed {
+            let target = taskPanelFrame(size: taskPanel.frame.size)
+            if !taskPanel.frame.equalTo(target) { taskPanel.setFrame(target, display: true) }
+        }
+        let ignoresMouse = model.barPhase == .resting && settings.clickThroughMode != .never
+        if composerPanel.ignoresMouseEvents != ignoresMouse { composerPanel.ignoresMouseEvents = ignoresMouse }
+        if !composerPanel.isVisible { composerPanel.orderFrontRegardless() }
     }
 
     private var expandedComposerSize: NSSize {
@@ -750,14 +763,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? NSScreen.main
             ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let gap: CGFloat = 6
-        let x = min(max(anchor.midX - size.width / 2, visible.minX + 4), visible.maxX - size.width - 4)
-        let belowY = anchor.minY - size.height - gap
-        let aboveY = anchor.maxY + gap
-        let y = belowY >= visible.minY + 4
-            ? belowY
-            : min(aboveY, visible.maxY - size.height - 4)
-        return NSRect(x: x, y: max(visible.minY + 4, y), width: size.width, height: size.height)
+        let occupied = panel.map { petContentFrame($0).union(anchor) } ?? anchor
+        return Self.placePanel(size: size, around: occupied, centerX: anchor.midX, visible: visible, gap: 6)
     }
 
     private func installTaskPanelEventMonitors() {
@@ -803,42 +810,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func composerFrame(size: NSSize) -> NSRect {
-        guard let panel else { return NSRect(origin: .zero, size: size) }
-        let centerX = panel.frame.midX
-        let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: centerX, y: panel.frame.midY)) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        // The idle capsule visually belongs to the pet's feet. Expanded
-        // surfaces retain a small breathing gap, while idle sits flush below.
-        let petControlGap: CGFloat = model.barPhase == .resting ? 0 : 4
-        let x = min(max(centerX - size.width / 2, visible.minX + petControlGap), visible.maxX - size.width - petControlGap)
-        let belowY = panel.frame.minY - size.height - petControlGap
-        let y: CGFloat
-        if belowY >= visible.minY + petControlGap {
-            y = belowY
-        } else {
-            // When there is no room below, sit above the visible pet (whose
-            // sprite is bottom-anchored), not above the transparent hit area.
-            y = min(
-                panel.frame.minY + PetSettings.shared.ballSize + petControlGap,
-                visible.maxY - size.height - petControlGap
-            )
-        }
-        return clampedComposerFrame(NSRect(x: x, y: y, width: size.width, height: size.height))
+    static func defaultPetOrigin(size: NSSize, visible: NSRect, idleWidth: CGFloat) -> NSPoint {
+        let rightInset = max(idleWidth / 2 + 16, DSHPetComposerView.expandedBarPanelWidth / 2 + 4)
+        return NSPoint(x: visible.maxX - rightInset - size.width / 2,
+                       y: visible.minY + DSHPetComposerView.expandedBarPanelHeight + 14)
     }
 
-    private func clampedComposerFrame(_ frame: NSRect) -> NSRect {
-        let center = NSPoint(x: frame.midX, y: frame.midY)
-        let screen = NSScreen.screens.first(where: { $0.visibleFrame.contains(center) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return frame }
-        let inset: CGFloat = 4
-        let x = min(max(frame.minX, visible.minX + inset), max(visible.minX + inset, visible.maxX - frame.width - inset))
-        let y = min(max(frame.minY, visible.minY + inset), max(visible.minY + inset, visible.maxY - frame.height - inset))
-        return NSRect(x: x, y: y, width: frame.width, height: frame.height)
+    private func petContentFrame(_ panel: NSPanel) -> NSRect {
+        let settings = PetSettings.shared
+        let d = settings.ballSize
+        let bottom = panel.frame.minY + (settings.skin.isSprite ? 0 : d / 2)
+        let bubble = showStatusBubble ? model.bubblePresentation : nil
+        let top = bubble == nil ? bottom + d : panel.frame.minY
+            + DSHPetView.bubbleBottom(for: settings.skin, size: d)
+            + DSHPetView.bubbleSpaceHeight(for: bubble)
+        return NSRect(x: panel.frame.minX, y: bottom, width: panel.frame.width, height: top - bottom)
+    }
+
+    private func composerFrame(size: NSSize) -> NSRect {
+        guard let panel else { return NSRect(origin: .zero, size: size) }
+        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return Self.controlFrame(size: size, pet: petContentFrame(panel), visible: visible)
+    }
+
+    static func controlFrame(size: NSSize, pet: NSRect, visible: NSRect) -> NSRect {
+        // 短横条和悬停栏用同一个展开区域选边及居中，鼠标靠近时不跨过宠物。
+        let footprint = NSSize(width: max(size.width, DSHPetComposerView.expandedBarPanelWidth),
+                               height: max(size.height, DSHPetComposerView.expandedBarPanelHeight))
+        let slot = placePanel(size: footprint, around: pet, centerX: pet.midX, visible: visible, gap: 4)
+        return NSRect(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2,
+                      width: size.width, height: size.height)
+    }
+
+    static func placePanel(
+        size: NSSize, around occupied: NSRect, centerX: CGFloat, visible: NSRect, gap: CGFloat
+    ) -> NSRect {
+        let bounds = visible.insetBy(dx: 4, dy: 4)
+        let x = min(max(centerX - size.width / 2, bounds.minX), bounds.maxX - size.width).rounded()
+        let below = occupied.minY - gap - size.height
+        let above = occupied.maxY + gap
+        if below >= bounds.minY {
+            return NSRect(x: x, y: below.rounded(.down), width: size.width, height: size.height)
+        }
+        if above + size.height <= bounds.maxY {
+            return NSRect(x: x, y: above.rounded(.up), width: size.width, height: size.height)
+        }
+        // 中间位置的较大面板可能上下都放不下，此时靠左右空余更大的一侧。
+        let left = occupied.minX - gap - size.width
+        let right = occupied.maxX + gap
+        let side = occupied.midX > bounds.midX ? left : right
+        let y = min(max(occupied.midY - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        return NSRect(x: min(max(side, bounds.minX), bounds.maxX - size.width).rounded(),
+                      y: y.rounded(), width: size.width, height: size.height)
     }
 
     // MARK: - 宠物显示状态

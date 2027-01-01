@@ -4,7 +4,7 @@ import SwiftUI
 
 enum XiaoyuPlayback: Equatable {
     case loop
-    case onceThenHold
+    case holdAfter(cycles: Int)
 }
 
 /// 拖拽时使用原图独立的左右奔跑行。屏幕横坐标增加为向右，减少为向左。
@@ -100,7 +100,11 @@ enum XiaoyuAnimation: String, CaseIterable {
     }
 
     var playback: XiaoyuPlayback {
-        self == .failed ? .onceThenHold : .loop
+        switch self {
+        case .done: return .holdAfter(cycles: 2)
+        case .failed: return .holdAfter(cycles: 1)
+        default: return .loop
+        }
     }
 
     var totalDuration: TimeInterval {
@@ -118,12 +122,13 @@ enum XiaoyuAnimation: String, CaseIterable {
         wave.totalDuration * Double(waveRepeatCount)
     }
 
-    static func animation(for mood: String) -> XiaoyuAnimation {
+    static func animation(for mood: String, skin: FloatingPetSkin = .xiaoyu) -> XiaoyuAnimation {
         switch mood {
         case "idle": return .idle
         case "waiting", "jumping": return .waiting
         case "authorizing": return .authorizing
-        case "questioning": return .questioning
+        // Codex 图集的两种等待操作共用同一行，切换提示时也保持原动作和节奏。
+        case "questioning": return skin == .xiaoyu ? .questioning : .authorizing
         case "done": return .done
         case "failed": return .failed
         // Sprites have no dedicated stopped row; reuse the low/sad action
@@ -143,26 +148,25 @@ enum XiaoyuAnimation: String, CaseIterable {
         return elapsed >= 0 && elapsed < waveInteractionDuration
     }
 
-    func frameIndex(elapsed: TimeInterval, frameCount: Int? = nil, durations: [TimeInterval]? = nil) -> Int {
+    func frameIndex(
+        elapsed: TimeInterval, frameCount: Int? = nil, durations: [TimeInterval]? = nil,
+        reduceMotion: Bool = false
+    ) -> Int {
         let durations = durations ?? self.frameDurations
         let count = frameCount ?? durations.count
         var frameDurations = Array(durations.prefix(count))
         if count > frameDurations.count, let duration = frameDurations.last {
             frameDurations += Array(repeating: duration, count: count - frameDurations.count)
         }
-        let totalDuration = frameDurations.reduce(0, +)
         guard !frameDurations.isEmpty else { return 0 }
+        if reduceMotion { return self == .done ? frameDurations.count - 1 : 0 }
+        // 按实际帧数计算整轮时长，导入宠物的庆祝帧数可能不同。
+        let totalDuration = frameDurations.reduce(0, +)
         let safeElapsed = max(0, elapsed)
-        let position: TimeInterval
-        switch playback {
-        case .loop:
-            position = totalDuration > 0
-                ? safeElapsed.truncatingRemainder(dividingBy: totalDuration)
-                : 0
-        case .onceThenHold:
-            if safeElapsed >= totalDuration { return frameDurations.count - 1 }
-            position = safeElapsed
+        if case .holdAfter(let cycles) = playback, safeElapsed >= totalDuration * Double(cycles) {
+            return frameDurations.count - 1
         }
+        let position = totalDuration > 0 ? safeElapsed.truncatingRemainder(dividingBy: totalDuration) : 0
 
         var boundary: TimeInterval = 0
         for (index, duration) in frameDurations.enumerated() {
@@ -310,6 +314,10 @@ struct XiaoyuSpriteView: View {
         }
     }
 
+    private var stateAnimation: XiaoyuAnimation {
+        XiaoyuAnimation.animation(for: mood, skin: skin)
+    }
+
     private var frameInterval: TimeInterval {
         if dragDirection != nil {
             return max(XiaoyuAnimation.renderInterval, XiaoyuDragDirection.frameDuration)
@@ -319,7 +327,7 @@ struct XiaoyuSpriteView: View {
             interactionTriggeredAt: interactionTriggeredAt,
             at: Date()
         )
-        let animation = waveActive ? XiaoyuAnimation.wave : XiaoyuAnimation.animation(for: mood)
+        let animation = waveActive ? XiaoyuAnimation.wave : stateAnimation
         if animation == .idle, skin == .jingyuniangQ,
            let shortestIdleFrame = CodexSpriteAtlas.jingyuniangQIdleFrameDurations.min() {
             return max(XiaoyuAnimation.renderInterval, shortestIdleFrame)
@@ -329,7 +337,7 @@ struct XiaoyuSpriteView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: frameInterval, paused: reduceMotion)) { timeline in
-            let selection = frameSelection(at: reduceMotion ? stateStartedAt : timeline.date)
+            let selection = frameSelection(at: timeline.date)
 
             ZStack(alignment: .bottom) {
                 if glowEnabled {
@@ -367,7 +375,7 @@ struct XiaoyuSpriteView: View {
                 alignment: .bottom
             )
         }
-        .onChange(of: mood) {
+        .onChange(of: stateAnimation) {
             stateStartedAt = Date()
         }
         .onChange(of: skin) {
@@ -385,7 +393,7 @@ struct XiaoyuSpriteView: View {
 
     private func frameSelection(at date: Date) -> (frame: CGImage?, displayScale: CGFloat) {
         if let dragDirection {
-            let elapsed = date.timeIntervalSince(dragStartedAt)
+            let elapsed = reduceMotion ? 0 : date.timeIntervalSince(dragStartedAt)
             if skin != .xiaoyu {
                 return (codexAtlas?.dragFrame(for: dragDirection, elapsed: elapsed), 1)
             }
@@ -398,20 +406,20 @@ struct XiaoyuSpriteView: View {
             )
         }
 
-        let waveActive = XiaoyuAnimation.isWaveActive(
+        let waveActive = !reduceMotion && XiaoyuAnimation.isWaveActive(
             mood: mood,
             interactionTriggeredAt: interactionTriggeredAt,
             at: date
         )
-        let animation = waveActive ? XiaoyuAnimation.wave : XiaoyuAnimation.animation(for: mood)
+        let animation = waveActive ? XiaoyuAnimation.wave : stateAnimation
         let elapsed = waveActive
             ? date.timeIntervalSince(interactionTriggeredAt ?? date)
             : date.timeIntervalSince(stateStartedAt)
         if skin != .xiaoyu {
-            return (codexAtlas?.frame(for: animation, elapsed: elapsed), 1)
+            return (codexAtlas?.frame(for: animation, elapsed: elapsed, reduceMotion: reduceMotion), 1)
         }
         return (
-            Self.atlas?.frame(for: animation, index: animation.frameIndex(elapsed: elapsed)),
+            Self.atlas?.frame(for: animation, index: animation.frameIndex(elapsed: elapsed, reduceMotion: reduceMotion)),
             animation.displayScale
         )
     }

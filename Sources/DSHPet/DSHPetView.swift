@@ -17,6 +17,7 @@ struct DSHPetView: View {
     @ObservedObject var model: DSHPetModel
     @ObservedObject var settings: PetSettings
     let onOpenHarness: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 按下时鼠标与窗口原点的偏移（全局坐标），拖拽中保持不变
     @State private var grabOffset: CGSize = .zero
@@ -36,8 +37,14 @@ struct DSHPetView: View {
     static let multiBubbleTopInset: CGFloat = 5
     static let multiBubbleHeight: CGFloat = 49
     static let multiBubblePanelWidth: CGFloat = 240
-    /// 气泡尾巴尖端与球头顶部的间距
-    static let tailGap: CGFloat = 4
+    /// 心情球呼吸放大时顶部最多上移 4 pt，仍为尾尖保留 4 pt。
+    static let tailGap: CGFloat = 8
+    static let spriteBubbleGap: CGFloat = 10
+
+    /// 从面板底部量到气泡尖端，独立于透明光晕画布。渲染和鼠标命中使用同一锚点。
+    static func bubbleBottom(for skin: FloatingPetSkin, size: CGFloat) -> CGFloat {
+        skin.isSprite ? size + spriteBubbleGap : size * 1.5 + tailGap
+    }
 
     static func petHeight(for skin: FloatingPetSkin, size: CGFloat, glowEnabled: Bool) -> CGFloat {
         skin.isSprite ? size * (glowEnabled ? 1.55 : 1.10) : size * 2
@@ -69,9 +76,9 @@ struct DSHPetView: View {
         glowEnabled: Bool,
         bubble: DSHPetBubblePresentation?
     ) -> CGFloat {
-        petHeight(for: skin, size: size, glowEnabled: glowEnabled)
-            + bubbleSpaceHeight(for: bubble)
-            + (bubble != nil && skin.isSprite ? tailGap : 0)
+        let canvas = petHeight(for: skin, size: size, glowEnabled: glowEnabled)
+        guard let bubble else { return canvas }
+        return max(canvas, bubbleBottom(for: skin, size: size) + bubbleSpaceHeight(for: bubble))
     }
 
     var body: some View {
@@ -82,18 +89,11 @@ struct DSHPetView: View {
             for: settings.skin, size: d, glowEnabled: settings.glowEnabled, bubble: bubble
         )
         let petHeight = Self.petHeight(for: settings.skin, size: d, glowEnabled: settings.glowEnabled)
-        let bubbleSpace = Self.panelHeight(
+        let panelHeight = Self.panelHeight(
             for: settings.skin, size: d, glowEnabled: settings.glowEnabled, bubble: bubble
-        ) - petHeight
-        // 心情球保留完整光晕；小雨窗口只包含精灵、光晕和当前显示的气泡。
-        let bubbleAnchorOffset = bubbleAnchor(for: d)
-        let bubbleOffsetY: CGFloat = {
-            guard let bubble else { return 0 }
-            if bubble.isMulti { return 0 }
-            return settings.skin.isSprite ? 0 : bubbleAnchorOffset - Self.tailGap
-        }()
+        )
 
-        ZStack(alignment: .top) {
+        ZStack(alignment: .bottom) {
             Group {
                 switch settings.skin {
                 case .classic:
@@ -113,7 +113,6 @@ struct DSHPetView: View {
                 }
             }
             .frame(width: panelWidth, height: petHeight)
-            .offset(y: bubbleSpace)
             .gesture(dragGesture)
 
             // —— 状态气泡层：仅动画自身显隐，不影响布局（面板高度由外层瞬时切换）——
@@ -133,32 +132,31 @@ struct DSHPetView: View {
                             }
                         }
                     )
-                    .offset(y: bubbleOffsetY)
                     .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.easeInOut(duration: 0.15), value: showBubble)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: showBubble)
             .allowsHitTesting(bubble?.interactive == true || bubble?.taskID != nil)
+            .padding(.bottom, Self.bubbleBottom(for: settings.skin, size: d))
         }
-        // 顶部对齐使新增的气泡空间只向上延伸，宠物底部不动。
         .frame(
             width: panelWidth,
-            height: petHeight + bubbleSpace,
-            alignment: .top
+            height: panelHeight,
+            alignment: .bottom
         )
     }
 
     /// 原心情球画面完整保留；只有选择心情球皮肤时才计算呼吸、眨眼和晃动。
     private func classicArtwork(diameter d: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: reduceMotion)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let wave = (sin(t * 2.0 * .pi / model.breathingPeriod) + 1.0) / 2.0
-            let scale = 0.90 + 0.14 * wave
-            let opacity = 0.55 + 0.45 * wave
-            let eyeScale = Self.blinkScale(at: t)
+            let scale = reduceMotion ? 1 : 0.90 + 0.14 * wave
+            let opacity = reduceMotion ? 1 : 0.55 + 0.45 * wave
+            let eyeScale = reduceMotion ? 1 : Self.blinkScale(at: t)
             let wiggleStart = model.wiggleTriggeredAt?.timeIntervalSinceReferenceDate
             let wiggleTime = wiggleStart.map { t - $0 } ?? 2.0
-            let wiggleAngle = wiggleTime < 2.0
+            let wiggleAngle = !reduceMotion && wiggleTime < 2.0
                 ? sin(wiggleTime * 2.0 * .pi) * (1.0 - wiggleTime / 2.0) * 0.35
                 : 0
 
@@ -224,15 +222,6 @@ struct DSHPetView: View {
             .opacity(opacity)
             .rotationEffect(.radians(wiggleAngle), anchor: .bottom)
             .frame(width: d * 2, height: d * 2)
-        }
-    }
-
-    private func bubbleAnchor(for diameter: CGFloat) -> CGFloat {
-        switch settings.skin {
-        case .classic:
-            return diameter / 2
-        case .xiaoyu, .xinzhizhu, .jingyuniang, .jingyuniangQ, .custom:
-            return diameter
         }
     }
 

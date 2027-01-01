@@ -1,8 +1,23 @@
+import Combine
 import SwiftUI
 import XCTest
 @testable import DSHPet
 
 final class BubbleAndStatusPresentationTests: XCTestCase {
+    @MainActor
+    func testComposerHoverPublishesOnlyPhaseChanges() {
+        let model = DSHPetModel()
+        var phases: [DSHPetBarPhase] = []
+        let subscription = model.$barPhase.sink { phases.append($0) }
+        defer { subscription.cancel() }
+        model.setComposerHovering(false)
+        model.setComposerHovering(true)
+        model.setComposerHovering(true)
+        model.setComposerHovering(false)
+        model.setComposerHovering(false)
+        XCTAssertEqual(phases, [.resting, .hovering, .resting])
+    }
+
     func testBubbleDoubleTapOpensTaskPageAndFallsBackToHarness() {
         let task = DSHPetBubblePresentation(
             style: .task,
