@@ -14,7 +14,12 @@ final class DSHPetPanel: NSPanel {
     static weak var current: DSHPetPanel?
 
     /// 拖拽进行中（悬停检测据此保持响应，避免拖到一半变成点击穿透）
-    var isDragging = false
+    var isDragging = false {
+        didSet {
+            if oldValue && !isDragging { onDragEnded?() }
+        }
+    }
+    var onDragEnded: (() -> Void)?
     var onRightClick: ((NSPoint) -> Void)?
 
     private enum PositionKeys {
@@ -254,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.isExcludedFromWindowsMenu = true
+        // 抬手时手势会最后一次校准窗口，保存前同步脚下的操作栏和屏幕边界。
+        panel.onDragEnded = { [weak self] in self?.updateComposerPanel() }
         panel.onRightClick = { [weak self] point in
             self?.showPetContext(at: point)
         }
@@ -366,6 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         p.contentView = hosting
         self.composerPanel = p
+        panel?.addChildWindow(p, ordered: .above)
         updateComposerPanel()
     }
 
@@ -644,7 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for: model.barPhase,
             expandedComposerSize: expandedComposerSize
         )
-        let frame = composerFrame(size: size)
+        let frame = positionControls(size: size)
         if !composerPanel.frame.equalTo(frame) {
             composerPanel.setFrame(frame, display: true)
         }
@@ -827,20 +835,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSRect(x: panel.frame.minX, y: bottom, width: panel.frame.width, height: top - bottom)
     }
 
-    private func composerFrame(size: NSSize) -> NSRect {
+    private func positionControls(size: NSSize) -> NSRect {
         guard let panel else { return NSRect(origin: .zero, size: size) }
         let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return Self.controlFrame(size: size, pet: petContentFrame(panel), visible: visible)
+        let pet = petContentFrame(panel)
+        if model.barPhase == .composer {
+            return Self.placePanel(size: size, around: pet, centerX: pet.midX, visible: visible, gap: 4)
+        }
+
+        let settings = PetSettings.shared
+        let layout = Self.barLayout(size: size, pet: pet, visible: visible,
+                                    skin: settings.skin, petSize: settings.ballSize)
+        if layout.petOffset != .zero {
+            panel.setFrameOrigin(NSPoint(x: panel.frame.minX + layout.petOffset.width,
+                                         y: panel.frame.minY + layout.petOffset.height))
+        }
+        return layout.bar
     }
 
-    static func controlFrame(size: NSSize, pet: NSRect, visible: NSRect) -> NSRect {
-        // 短横条和悬停栏用同一个展开区域选边及居中，鼠标靠近时不跨过宠物。
-        let footprint = NSSize(width: max(size.width, DSHPetComposerView.expandedBarPanelWidth),
-                               height: max(size.height, DSHPetComposerView.expandedBarPanelHeight))
-        let slot = placePanel(size: footprint, around: pet, centerX: pet.midX, visible: visible, gap: 4)
-        return NSRect(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2,
-                      width: size.width, height: size.height)
+    static func barLayout(
+        size: NSSize, pet: NSRect, visible: NSRect, skin: FloatingPetSkin, petSize: CGFloat
+    ) -> (bar: NSRect, petOffset: NSSize) {
+        // 内置图集以站立帧的脚底为准，动画切帧时底栏不跟着跳动。
+        let footInset: CGFloat
+        switch skin {
+        case .xiaoyu: footInset = 6
+        case .jingyuniang, .jingyuniangQ, .xinzhizhu: footInset = 5
+        case .custom, .classic: footInset = 0
+        }
+        let footY = pet.minY + (footInset * petSize / CGFloat(XiaoyuSpriteAtlas.cellHeight)).rounded()
+        // 为展开后的可见栏和阴影预留空间，两种状态共用同一个脚底锚点。
+        let margin = DSHPetComposerView.taskBarWidth / 2 + 8
+        let centerX = min(max(pet.midX, visible.minX + margin), visible.maxX - margin)
+        let top = max(footY, visible.minY + DSHPetComposerView.taskBarHeight + 8)
+        let height = size.height == DSHPetComposerView.restingPanelHeight
+            ? DSHPetComposerView.restingBarHeight : DSHPetComposerView.taskBarHeight
+        let bar = NSRect(x: (centerX - size.width / 2).rounded(),
+                         y: (top - (size.height + height) / 2).rounded(),
+                         width: size.width, height: size.height)
+        return (bar, NSSize(width: centerX - pet.midX, height: top - footY))
     }
 
     static func placePanel(

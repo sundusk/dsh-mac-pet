@@ -17,6 +17,7 @@ struct DSHPetComposerView: View {
     static let expandedBarPanelHeight: CGFloat = 42
     static let restingBarWidth: CGFloat = 24
     static let restingBarHeight: CGFloat = 8
+    static let taskBarWidth: CGFloat = 148
     static let taskBarHeight: CGFloat = 34
     static let composerInputMinimumHeight: CGFloat = 38
 
@@ -48,7 +49,6 @@ struct DSHPetComposerView: View {
     }
 
     private func actionBar(expanded: Bool) -> some View {
-        let expandedWidth: CGFloat = 148
         let shapeAnimation: Animation? = reduceMotion
             ? nil
             : (expanded
@@ -106,10 +106,11 @@ struct DSHPetComposerView: View {
             }
         }
         .frame(
-            width: expanded ? expandedWidth : Self.restingBarWidth,
+            width: expanded ? Self.taskBarWidth : Self.restingBarWidth,
             height: expanded ? Self.taskBarHeight : Self.restingBarHeight
         )
         .animation(shapeAnimation, value: expanded)
+        .frame(height: expanded ? Self.taskBarHeight : Self.restingBarHeight, alignment: .top)
     }
 
     private func actionButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {

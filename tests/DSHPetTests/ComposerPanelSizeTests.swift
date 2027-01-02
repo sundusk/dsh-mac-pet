@@ -37,28 +37,38 @@ final class ComposerPanelSizeTests: XCTestCase {
         )
     }
 
-    func testRestingAndHoveringStayTogetherAndClearOfPetAtScreenEdges() {
+    func testBarExpandsDownFromTheFeetEvenAtScreenEdges() {
         let visible = NSRect(x: -1440, y: 24, width: 1440, height: 850)
-        let input = NSSize(width: 340, height: 138)
         for size in [CGFloat(60), 120, 200] {
             let canvas = NSSize(width: max(240, 2 * size), height: size + 59)
             let origin = AppDelegate.defaultPetOrigin(size: canvas, visible: visible, idleWidth: size * 0.95)
-            for y in [origin.y, visible.minY, visible.maxY - canvas.height] {
-                let pet = NSRect(x: origin.x, y: y, width: canvas.width, height: canvas.height)
-                let frames = [DSHPetBarPhase.resting, .hovering, .composer].map { phase in
-                    AppDelegate.controlFrame(
-                        size: AppDelegate.composerPanelSize(for: phase, expandedComposerSize: input),
-                        pet: pet, visible: visible
-                    )
-                }
-                for frame in frames {
-                    XCTAssertTrue(visible.contains(frame))
-                    XCTAssertFalse(frame.intersects(pet))
-                }
-                XCTAssertEqual(frames[0].midX, frames[1].midX)
-                XCTAssertEqual(frames[0].midY, frames[1].midY)
-                if y == origin.y { XCTAssertLessThan(frames[1].maxY, pet.minY) }
-                if y == visible.minY { XCTAssertGreaterThan(frames[1].minY, pet.maxY) }
+            for point in [origin, NSPoint(x: visible.minX - canvas.width / 2, y: visible.minY),
+                          NSPoint(x: visible.maxX - canvas.width / 2, y: visible.minY)] {
+                let initial = NSRect(origin: point, size: canvas)
+                let resting = AppDelegate.barLayout(
+                    size: AppDelegate.composerPanelSize(for: .resting, expandedComposerSize: .zero),
+                    pet: initial, visible: visible, skin: .xiaoyu, petSize: size
+                )
+                if point == origin { XCTAssertEqual(resting.petOffset, .zero) }
+                let pet = initial.offsetBy(dx: resting.petOffset.width, dy: resting.petOffset.height)
+                let hovering = AppDelegate.barLayout(
+                    size: AppDelegate.composerPanelSize(for: .hovering, expandedComposerSize: .zero),
+                    pet: pet, visible: visible, skin: .xiaoyu, petSize: size
+                )
+                XCTAssertEqual(hovering.petOffset, .zero)
+                let feet = pet.minY + (6 * size / 208).rounded()
+                XCTAssertEqual(resting.bar.midX, pet.midX)
+                XCTAssertEqual(hovering.bar.midX, pet.midX)
+                XCTAssertEqual(resting.bar.midY + DSHPetComposerView.restingBarHeight / 2, feet)
+                XCTAssertEqual(hovering.bar.midY + DSHPetComposerView.taskBarHeight / 2, feet)
+                XCTAssertTrue(visible.contains(resting.bar))
+                XCTAssertTrue(visible.contains(hovering.bar.insetBy(
+                    dx: (hovering.bar.width - DSHPetComposerView.taskBarWidth) / 2, dy: 0
+                )))
+                let input = AppDelegate.placePanel(size: NSSize(width: 340, height: 138),
+                    around: pet, centerX: pet.midX, visible: visible, gap: 4)
+                XCTAssertTrue(visible.contains(input))
+                XCTAssertFalse(input.intersects(pet))
             }
         }
     }
